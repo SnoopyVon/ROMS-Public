@@ -14,6 +14,22 @@ const menu = [
 ];
 const escapeHTML = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[char]));
 const publicPackagePrice = value => `₱${Number(value).toLocaleString('en-PH')}`;
+const publicReservationEmailMaxLength = 100;
+const publicReservationPreferenceMaxLength = 100;
+const publicReservationRequestMaxLength = 200;
+const publicReservationEmailPattern = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
+const publicReservationPhonePattern = /^\d{11}$/;
+function publicReservationContactError(phone, email) {
+  const normalizedPhone = phone.trim();
+  const normalizedEmail = email.trim();
+  if (normalizedEmail.length > publicReservationEmailMaxLength) return `Email addresses must be ${publicReservationEmailMaxLength} characters or fewer.`;
+  if (normalizedEmail && !publicReservationEmailPattern.test(normalizedEmail)) return 'Enter a valid email address.';
+  if (normalizedPhone && !publicReservationPhonePattern.test(normalizedPhone)) {
+    return 'Contact number must contain exactly 11 digits.';
+  }
+  if (!normalizedPhone && !normalizedEmail) return 'Enter a phone number or an email address so our team can reach you.';
+  return '';
+}
 function setPublicButtonBusy(button, label) {
   if (!button || button.disabled) return null;
   const originalContent = button.innerHTML;
@@ -185,6 +201,7 @@ function renderPublicTurnstile(form) {
   }
   widget.dataset.turnstileWidgetId = window.turnstile.render(widget, {
     sitekey,
+    action: 'reservation',
     callback: () => setPublicTurnstileMessage(form, ''),
     'expired-callback': () => setPublicTurnstileMessage(form, 'The security check expired. Please complete it again.'),
     'error-callback': () => setPublicTurnstileMessage(form, 'The security check failed to load. Refresh the page and try again.')
@@ -236,14 +253,23 @@ function validatePublicReservationStep(form, step) {
     return true;
   }
   if (step === 3) {
-    const hasPhone = Boolean(form.elements.phone.value.trim());
-    const hasEmail = Boolean(form.elements.email.value.trim());
+    const contactMessage = publicReservationContactError(
+      form.elements.phone.value,
+      form.elements.email.value
+    );
     const contactError = form.querySelector('[data-contact-error]');
-    if (!hasPhone && !hasEmail) {
+    if (contactMessage) {
+      contactError.textContent = contactMessage;
       contactError.hidden = false;
-      form.elements.phone.focus();
+      if (form.elements.email.value.trim().length > publicReservationEmailMaxLength
+        || (form.elements.email.value.trim() && !publicReservationEmailPattern.test(form.elements.email.value.trim()))) {
+        form.elements.email.focus();
+      } else {
+        form.elements.phone.focus();
+      }
       return false;
     }
+    contactError.textContent = 'Enter a phone number or an email address so our team can reach you.';
     contactError.hidden = true;
   }
   const invalidControl = [...panel.querySelectorAll('input,select,textarea')]
@@ -267,16 +293,98 @@ const publicReservationCooldownKey = 'isobel_public_reservation_cooldown';
 function publicReservationCooldownRemaining() {
   return Math.max(0, Number(sessionStorage.getItem(publicReservationCooldownKey) || 0) - Date.now());
 }
-function publicReservationError(error) {
+function publicReservationErrorDetails(error) {
   const message = String(error?.message || error || '');
-  if (/rate limit|unable to process reservation request/i.test(message)) return 'We received several requests from this contact recently. Please wait a minute and try again.';
-  if (/reservation start time has already passed|cannot be scheduled in the past/i.test(message)) return 'That reservation time has already passed. Choose a later time.';
-  if (/reservation time must be within restaurant hours|two-hour reservation window/i.test(message)) return 'Choose a start time from 10:00 AM through 7:00 PM so your two-hour seating window ends by closing at 9:00 PM.';
-  if (/guest counts|reservation must include between/i.test(message)) return 'Enter non-negative whole-number guest counts and include at least one guest.';
-  if (/email address or phone number is required/i.test(message)) return 'Enter a contact number or an email address so our team can reach you.';
-  if (/selected reservation package is no longer available/i.test(message)) return 'That package is no longer available. Choose another package or continue without one.';
-  if (/reservation package price has changed/i.test(message)) return 'The package price has changed. Reload the page to see the current price, then submit your request again.';
-  return 'We could not submit your reservation. Please check your details and try again.';
+  if (/rate limit|too many reservation requests|unable to process reservation request/i.test(message)) {
+    return {
+      title: 'Please wait before trying again',
+      message: 'We received several reservation requests in a short time, so this request was not accepted.',
+      nextStep: 'Wait a minute, then submit your reservation again.'
+    };
+  }
+  if (/reservation start time has already passed|cannot be scheduled in the past/i.test(message)) {
+    return {
+      title: 'That reservation time has passed',
+      message: 'The selected start time is no longer available.',
+      nextStep: 'Choose a later time and review your reservation again.'
+    };
+  }
+  if (/reservation time must be within restaurant hours|two-hour reservation window/i.test(message)) {
+    return {
+      title: 'Choose a different reservation time',
+      message: 'Reservations start between 10:00 AM and 7:00 PM so the two-hour seating ends by closing.',
+      nextStep: 'Go back to Date & Time and select an available time.'
+    };
+  }
+  if (/guest counts|reservation must include between/i.test(message)) {
+    return {
+      title: 'Check your guest counts',
+      message: 'The party size must use whole numbers and include at least one guest.',
+      nextStep: 'Go back to Party Size, correct the counts, and review again.'
+    };
+  }
+  if (/seating preference must be/i.test(message)) {
+    return {
+      title: 'Shorten your seating preference',
+      message: 'Your seating preference is longer than the allowed limit.',
+      nextStep: 'Go back to Your Details and keep the preference within 100 characters.'
+    };
+  }
+  if (/special requests must be/i.test(message)) {
+    return {
+      title: 'Shorten your special requests',
+      message: 'Your special requests are longer than the allowed limit.',
+      nextStep: 'Go back to Your Details and keep the request within 200 characters.'
+    };
+  }
+  if (/email address or phone number is required|valid phone number|exactly 11 digits|valid email address|email addresses must/i.test(message)) {
+    return {
+      title: 'Check your contact details',
+      message: 'The contact number or email address does not meet the reservation requirements.',
+      nextStep: 'Go back to Your Details, correct the highlighted information, and review again.'
+    };
+  }
+  if (/selected reservation package is no longer available/i.test(message)) {
+    return {
+      title: 'That package is no longer available',
+      message: 'The package selection changed before the reservation could be saved.',
+      nextStep: 'Choose another package or continue without one, then review again.'
+    };
+  }
+  if (/reservation package price has changed/i.test(message)) {
+    return {
+      title: 'The package price has changed',
+      message: 'The displayed package price is no longer current.',
+      nextStep: 'Reload the page to see the latest package price before submitting again.'
+    };
+  }
+  if (/captcha|turnstile|security check/i.test(message)) {
+    return {
+      title: 'The security check could not be verified',
+      message: 'Your reservation was not accepted because the security check did not complete.',
+      nextStep: 'Complete the Cloudflare check again. If it keeps failing, refresh the page and retry.'
+    };
+  }
+  return {
+    title: 'We could not confirm your reservation',
+    message: 'Something interrupted the request, and we could not confirm whether it was received.',
+    nextStep: 'Check your connection. If you retry, first check your reservation status to avoid sending a duplicate.'
+  };
+}
+function showPublicReservationAlert(form, details) {
+  const alert = form.querySelector('[data-submit-alert]');
+  alert.querySelector('[data-submit-alert-title]').textContent = details.title;
+  alert.querySelector('[data-submit-alert-message]').textContent = details.message;
+  alert.querySelector('[data-submit-alert-next-step]').textContent = details.nextStep;
+  alert.hidden = false;
+  requestAnimationFrame(() => {
+    alert.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    alert.focus({ preventScroll: true });
+  });
+}
+function clearPublicReservationAlert(form) {
+  const alert = form.querySelector('[data-submit-alert]');
+  alert.hidden = true;
 }
 
 function header(active) {
@@ -357,12 +465,12 @@ function reservation() {
           <p>Provide either a phone number or an email address. We will email your reference if you provide an email.</p>
           <label>Full name<input name="name" required autocomplete="name" placeholder="Your full name"></label>
           <div class="form-row">
-            <label>Contact number <span class="optional-label">Optional if email is provided</span><input name="phone" type="tel" maxlength="40" autocomplete="tel" placeholder="09XX XXX XXXX"></label>
-            <label>Email address <span class="optional-label">Optional if phone is provided</span><input name="email" type="email" maxlength="254" autocomplete="email" placeholder="you@email.com"></label>
+            <label>Contact number <span class="optional-label">Optional if email is provided</span><input name="phone" type="tel" inputmode="numeric" pattern="[0-9]{11}" title="Enter exactly 11 digits." autocomplete="tel" placeholder="09XXXXXXXXX"></label>
+            <label>Email address <span class="optional-label">Optional if phone is provided</span><input name="email" type="email" maxlength="${publicReservationEmailMaxLength}" autocomplete="email" placeholder="you@email.com"></label>
           </div>
           <p class="reservation-step-error" data-contact-error role="alert" hidden>Enter a phone number or an email address so our team can reach you.</p>
-          <label>Seating preference <span class="optional-label">Optional</span><input name="preference" maxlength="500" placeholder="Any available table"></label>
-          <label>Special requests <span class="optional-label">Optional</span><textarea name="requests" maxlength="2000" rows="4" placeholder="Dietary requirements, celebration details, or anything else our team should know"></textarea></label>
+          <label>Seating preference <span class="optional-label">Optional, up to ${publicReservationPreferenceMaxLength} characters</span><input name="preference" maxlength="${publicReservationPreferenceMaxLength}" placeholder="Any available table"></label>
+          <label>Special requests <span class="optional-label">Optional, up to ${publicReservationRequestMaxLength} characters</span><textarea name="requests" maxlength="${publicReservationRequestMaxLength}" rows="4" placeholder="Dietary requirements, celebration details, or anything else our team should know"></textarea></label>
           <div class="reservation-step-actions"><button type="button" class="outline" data-reservation-back>← Date &amp; time</button><button type="button" class="primary" data-reservation-next>Review reservation →</button></div>
         </section>
 
@@ -382,6 +490,14 @@ function reservation() {
           <p class="reservation-approval-note">Sending this request does not confirm your table. The restaurant will review it and update its status.</p>
           <div class="cf-turnstile" data-sitekey="0x4AAAAAAGbI-GJIh5oUJc7i"></div>
           <p class="reservation-step-error" data-turnstile-error role="alert" hidden></p>
+          <div class="reservation-submit-alert" data-submit-alert role="alert" aria-live="assertive" tabindex="-1" hidden>
+            <span class="reservation-submit-alert-icon" aria-hidden="true">!</span>
+            <div>
+              <h4 data-submit-alert-title></h4>
+              <p data-submit-alert-message></p>
+              <p class="reservation-submit-alert-next"><strong>What to do:</strong> <span data-submit-alert-next-step></span></p>
+            </div>
+          </div>
           <div class="reservation-step-actions"><button type="button" class="outline" data-reservation-back>← Your details</button><button type="submit" class="primary">Request reservation ↗</button></div>
         </section>
       </form>
@@ -420,9 +536,29 @@ function render(page = location.hash.slice(1) || 'home') {
       if (event.target.matches('[name="adults"],[name="seniorPwdCount"],[name="children"]')) {
         refreshPublicReservationGuestTotal(reservationForm);
       }
-      if (event.target.matches('[name="phone"],[name="email"]')
-        && (reservationForm.elements.phone.value.trim() || reservationForm.elements.email.value.trim())) {
-        reservationForm.querySelector('[data-contact-error]').hidden = true;
+      if (event.target.matches('[name="phone"],[name="email"]')) {
+        if (event.target.matches('[name="phone"]')) {
+          const phoneInput = event.target;
+          const cursor = phoneInput.selectionStart ?? phoneInput.value.length;
+          const digitsBeforeCursor = phoneInput.value.slice(0, cursor).replace(/\D/g, '').length;
+          const digits = phoneInput.value.replace(/\D/g, '').slice(0, 11);
+          if (phoneInput.value !== digits) {
+            phoneInput.value = digits;
+            phoneInput.setSelectionRange(
+              Math.min(digitsBeforeCursor, digits.length),
+              Math.min(digitsBeforeCursor, digits.length)
+            );
+          }
+        } else if (event.target.value.length > publicReservationEmailMaxLength) {
+          event.target.value = event.target.value.slice(0, publicReservationEmailMaxLength);
+        }
+        const contactError = reservationForm.querySelector('[data-contact-error]');
+        const message = publicReservationContactError(
+          reservationForm.elements.phone.value,
+          reservationForm.elements.email.value
+        );
+        contactError.textContent = message || 'Enter a phone number or an email address so our team can reach you.';
+        contactError.hidden = !message;
       }
       updatePublicReservationSummary(reservationForm);
     });
@@ -472,26 +608,18 @@ function bind() {
     if (!validatePublicReservationBeforeSubmit(formElement)) return;
     const form = new FormData(formElement);
     if (window.CostTrackLogic.reservationStartTimeIsInPast(form.get('date'), form.get('time'))) {
-      let message = formElement.querySelector('.form-error');
-      if (!message) {
-        message = document.createElement('p');
-        message.className = 'form-error';
-        message.setAttribute('role', 'alert');
-        formElement.prepend(message);
-      }
-      message.textContent = 'That reservation time has already passed. Choose a later time.';
+      showPublicReservationAlert(formElement, publicReservationErrorDetails(
+        'That reservation start time has already passed.'
+      ));
       return;
     }
     if (publicReservationCooldownRemaining()) {
       const seconds = Math.ceil(publicReservationCooldownRemaining() / 1000);
-      let cooldownMessage = formElement.querySelector('.form-error');
-      if (!cooldownMessage) {
-        cooldownMessage = document.createElement('p');
-        cooldownMessage.className = 'form-error';
-        cooldownMessage.setAttribute('role', 'alert');
-        formElement.prepend(cooldownMessage);
-      }
-      cooldownMessage.textContent = `Please wait ${seconds} seconds before submitting another reservation.`;
+      showPublicReservationAlert(formElement, {
+        title: 'Please wait before trying again',
+        message: 'A reservation request was submitted recently from this browser.',
+        nextStep: `Wait about ${seconds} seconds, then try again.`
+      });
       return;
     }
     const turnstileWidget = formElement.querySelector('.cf-turnstile');
@@ -500,9 +628,12 @@ function bind() {
       ? window.turnstile.getResponse(turnstileWidgetId)
       : '';
     if (!turnstileToken) {
-      setPublicTurnstileMessage(formElement, 'Complete the security check before submitting your reservation.');
+      const message = 'Complete the security check before submitting your reservation.';
+      setPublicTurnstileMessage(formElement, message);
+      showPublicReservationAlert(formElement, publicReservationErrorDetails(message));
       return;
     }
+    clearPublicReservationAlert(formElement);
     const submit = formElement.querySelector('button[type="submit"],button:not([type])');
     const restoreButton = setPublicButtonBusy(submit, 'Sending reservation…');
     if (!restoreButton) return;
@@ -541,7 +672,7 @@ function bind() {
       if (!reference) throw new Error('The reservation was submitted but no reference was returned.');
       const email = String(form.get('email')).trim();
       const emailNotice = email
-        ? `<p id="reservationReferenceEmailNotice" role="status" aria-live="polite">Sending your reservation reference to ${escapeHTML(email)}…</p>`
+        ? '<p id="reservationReferenceEmailNotice" role="status" aria-live="polite">Requesting a reference email…</p>'
         : '<p role="status">Save this reference to check your reservation status. It cannot be emailed without an email address.</p>';
       formElement.closest('.reservation-layout')?.classList.add('is-submitted');
       formElement.innerHTML = `<div class="success"><span aria-hidden="true">✦</span><small>Reservation request received</small><h2>Thank you, ${escapeHTML(String(form.get('name')).trim().split(' ')[0])}.</h2><p>Your table request is with our team. It is not confirmed until the restaurant approves it.</p>${packageConfirmation}<b>${escapeHTML(reference)}</b>${emailNotice}<button class="link" data-page="status">Check reservation status →</button></div>`;
@@ -550,26 +681,21 @@ function bind() {
       if (email) void window.supabaseRecord.sendPublicReservationReference(reference, email)
         .then(() => {
           const notice = document.querySelector('#reservationReferenceEmailNotice');
-          if (notice) notice.textContent = `We sent the reference to ${email}.`;
+          if (notice) notice.textContent = 'If the supplied details matched, a reference email will arrive shortly. Please save the reference shown here.';
         })
         .catch(error => {
           console.error('Reservation was saved, but its reference email could not be sent.', error);
           const notice = document.querySelector('#reservationReferenceEmailNotice');
-          if (notice) notice.textContent = 'We could not email the reference. Please save it so you can check your reservation status.';
+          if (notice) notice.textContent = error?.message?.includes('temporarily limited')
+            ? 'Email requests are temporarily limited. Please save your reference and try again later.'
+            : 'We could not confirm the email request. Please save the reference shown here.';
         });
     } catch (error) {
       console.error('Public reservation could not be submitted.', error);
       if (turnstileWidgetId && typeof window.turnstile?.reset === 'function') {
         window.turnstile.reset(turnstileWidgetId);
       }
-      let message = formElement.querySelector('.form-error');
-      if (!message) {
-        message = document.createElement('p');
-        message.className = 'form-error';
-        message.setAttribute('role', 'alert');
-        formElement.prepend(message);
-      }
-      message.textContent = publicReservationError(error);
+      showPublicReservationAlert(formElement, publicReservationErrorDetails(error));
     } finally {
       delete formElement.dataset.saving;
       restoreButton();

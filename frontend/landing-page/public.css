@@ -1088,6 +1088,56 @@ body:has(#publicApp > .hero) .intro {
   display: none !important;
 }
 
+.reservation-submit-alert {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 12px;
+  margin: 18px 0;
+  border: 1px solid #e6b8ad;
+  border-left: 4px solid #a3413d;
+  border-radius: 10px;
+  background: #fff7f4;
+  padding: 16px;
+  color: #522d2a;
+}
+
+.reservation-submit-alert[hidden] {
+  display: none !important;
+}
+
+.reservation-submit-alert:focus {
+  outline: 3px solid rgba(163, 65, 61, .22);
+  outline-offset: 3px;
+}
+
+.reservation-submit-alert-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 50%;
+  background: #a3413d;
+  color: #fff;
+  font-size: 17px;
+  font-weight: 800;
+}
+
+.reservation-submit-alert h4 {
+  margin: 2px 0 6px;
+  color: #792f2c;
+  font-size: 15px;
+}
+
+.reservation-submit-alert p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.reservation-submit-alert .reservation-submit-alert-next {
+  margin-top: 8px;
+}
+
 .reservation-choice-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
